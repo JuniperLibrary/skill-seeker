@@ -185,7 +185,7 @@ SkillDistiller(Path("output")).deep_enhance(
 |---|---|---|
 | bondseek-agent-skill | 小架构 DOCX | 盲考 12/12、反幻觉 3/3、门禁 ALL PASS |
 | bondseek-ai-main | 图片型白皮书 PDF（Vision OCR）| 盲考 12/12、门禁 ALL PASS |
-| szse-bond-guide | 规则密集监管 PDF（112 页/65 条 TOC）| 盲考 12/12、溯源 6/6、门禁 8/8 |
+| szse-bond-guide | 规则密集监管 PDF（112 页/65 条 TOC）| 盲考 12/12、溯源 6/6、门禁 8/8；v2 原料改用上游合并版官方 TOC 切分（17 文件，零手工切分）|
 
 上游根治病灶已全部合并（2026-11-16）：PR #482/#483/#484/#486/#489/#490/#491 + Issue #485（#490/#491 经维护者保守化改编，合并版真案复测见 `docs/上游改进提案_蒸馏深度.md`）。
 

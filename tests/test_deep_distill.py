@@ -157,6 +157,77 @@ def test_missing_referenced_file_fails(deep_skill):
     assert "无断链引用" not in names_ok
 
 
+# ── 门禁兼容官方工具链页锚格式（PDF Page N / Pages: a-b） ──────────────
+
+OFFICIAL_REF = """\
+# 6.1匹配成交
+
+**Pages**: 17-19
+
+---
+
+**📄 Source: PDF Page 17**
+
+正文 A
+
+**📄 Source: PDF Page 18**
+
+正文 B
+"""
+
+OFFICIAL_REF_NO_MARKER = """\
+# 6.2协商成交
+
+**Pages**: 20-27
+
+---
+
+正文 C（无逐页 Source 标记）
+"""
+
+
+def _official_format_skill(tmp_path, refs: dict[str, str]):
+    d = tmp_path / "official-skill"
+    (d / "references").mkdir(parents=True)
+    (d / "SKILL.md").write_text(DEEP_SKILL_MD.replace(
+        "| R1 | 条件一 → 动作一 [证据: 白皮书.md P2] | A |",
+        "| R1 | 条件一 → 动作一 [证据: 6.1匹配成交.md P17] | A |",
+    ), encoding="utf-8")
+    (d / "references" / "rules.md").write_text(
+        RULES_MD + "\n- R6：官方锚回查 [证据: 6.1匹配成交.md P18]\n",
+        encoding="utf-8",
+    )
+    for name, body in refs.items():
+        (d / "references" / name).write_text(body, encoding="utf-8")
+    (d / "INVENTORY.md").write_text("# INVENTORY\n- 逐字素材 [P17]\n", encoding="utf-8")
+    return d
+
+
+def test_gate_accepts_official_pdf_page_markers(tmp_path):
+    """官方 TOC 切分产物（PDF Page N）与深度蒸馏的 [P#] 锚必须能互相回查。"""
+    d = _official_format_skill(tmp_path, {
+        "6.1匹配成交.md": OFFICIAL_REF,
+        "6.2协商成交.md": OFFICIAL_REF_NO_MARKER,
+    })
+    # P17/P18 由 "PDF Page 17/18" 命中；P19 由 "**Pages**: 17-19" 范围命中
+    (d / "references" / "rules.md").write_text(
+        RULES_MD + "\n- R6：范围页锚 [P19]\n", encoding="utf-8")
+    names_ok = {name for name, ok, _ in check(d) if ok}
+    assert "页锚可在原文文件中回查" in names_ok
+
+
+def test_gate_rejects_page_absent_from_official_refs(tmp_path):
+    """页锚在官方格式文件里找不到（既无 Source 行也不在 Pages 范围）必须拦下。"""
+    d = _official_format_skill(tmp_path, {
+        "6.1匹配成交.md": OFFICIAL_REF,
+        "6.2协商成交.md": OFFICIAL_REF_NO_MARKER,
+    })
+    (d / "references" / "rules.md").write_text(
+        RULES_MD + "\n- R6：越界锚 [P99]\n", encoding="utf-8")
+    names_ok = {name for name, ok, _ in check(d) if ok}
+    assert "页锚可在原文文件中回查" not in names_ok
+
+
 # ── distiller.deep_enhance：题目物化 ───────────────────────────────────
 
 def test_deep_enhance_materializes_prompt(tmp_path, monkeypatch, capsys):

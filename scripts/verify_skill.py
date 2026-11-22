@@ -83,14 +83,29 @@ def check(skill_dir: Path) -> list[tuple[str, bool, str]]:
         f"规则≈{rule_count} 条, 锚≈{anchors} 处")
 
     # 6. 页锚回查
+    # 支持两种原文页锚格式：
+    #   - 深度蒸馏手工切分: "**证据页 P17**"
+    #   - 官方工具链 TOC 切分: "**📄 Source: PDF Page 17**" 或 "**Pages**: 17-19"
     page_fail = []
+    reference_texts = {
+        f.name: f.read_text(encoding="utf-8")
+        for f in list((skill_dir / "references").glob("*.md")) if f.exists()
+    }
+
+    def _page_marker_present(page: str) -> bool:
+        n = int(page)
+        for body in reference_texts.values():
+            if f"证据页 P{n}" in body or f"PDF Page {n}" in body:
+                return True
+            # "**Pages**: 17-19" 页码范围
+            for start, end in re.findall(r"Pages\*\*:\s*(\d+)\s*-\s*(\d+)", body):
+                if int(start) <= n <= int(end):
+                    return True
+        return False
+
     for md in [skill_md, rules_md] if rules_md.exists() else [skill_md]:
         for page in set(re.findall(r"\[(?:P|证据页)(\d+)", md.read_text(encoding="utf-8"))):
-            matched = any(
-                f"证据页 P{page}" in (skill_dir / "references" / f.name).read_text(encoding="utf-8")
-                for f in list((skill_dir / "references").glob("*.md")) if f.exists()
-            )
-            if not matched and (skill_dir / f"references").exists():
+            if not _page_marker_present(page) and (skill_dir / "references").exists():
                 page_fail.append(f"P{page}")
     add("页锚可在原文文件中回查", not page_fail,
         "找不到证据页标记: " + ", ".join(page_fail) if page_fail else "全部可回查")
