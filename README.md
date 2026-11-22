@@ -217,6 +217,10 @@ or 使用 uv：
 uv pip install streamlit skill-seekers
 ```
 
+> **本机说明**：本项目 `.venv` 已装入上游合并版 `skill-seekers 3.11.0.dev0`
+> （含 TOC 分类 / 语言误标 / 质量分 / install-agent 等 7 个 PR 的修复）。
+> 回滚用 3.5.1 轮子保存在 `~/Documents/work/ss-verify/wheels/`。
+
 ### 3. 运行
 
 ```bash
