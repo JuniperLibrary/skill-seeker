@@ -17,6 +17,13 @@ from core.distiller import SkillDistiller
 
 REPO_ROOT = Path(__file__).parent
 EVIDENCE_FILES = ("INVENTORY.md", "SHRINK_LOG.md", "EVAL.md", "PROMPT.md")
+sys.path.insert(0, str(REPO_ROOT / "scripts"))
+from blind_exam import (  # noqa: E402
+    PACK_FILE,
+    grade as blind_grade,
+    load_result as load_blind_result,
+    seal as blind_seal,
+)
 
 st.set_page_config(page_title="Skill Seekers", layout="wide")
 st.title(APP_TITLE)
@@ -76,11 +83,13 @@ def show_benchmark(skill_path: Path):
         st.warning("基准分计算失败（scripts/benchmark_skill.py 无有效输出）")
         return
     cols = st.columns(6)
+    blind = b["blind_exam"]
+    blind_src = {"machine": "机判", "self-reported": "自述×0.6"}.get(blind.get("source"), "缺失")
     dims = [
         ("门禁 8 项", f"{b['gates']['passed']}/8"),
         ("深度产物", f"{b['artifacts']['score']:.0f}/15"),
         ("题集规模", f"{b['eval_size']['score']:.0f}/15"),
-        ("盲考成绩", f"{b['blind_exam']['score']:.0f}/20"),
+        (f"盲考成绩（{blind_src}）", f"{blind['score']:.0f}/20"),
         ("溯源抽查", f"{b['trace']['score']:.0f}/10"),
     ]
     for col, (label, value) in zip(cols, dims):
@@ -88,6 +97,70 @@ def show_benchmark(skill_path: Path):
     total = b["total"]
     verdict = "✅ PASS" if b["pass"] else "❌ BELOW 80"
     cols[5].metric("基准总分", f"{total:.0f}/100", verdict)
+
+
+def show_blind_exam(skill_path: Path, key_prefix: str):
+    """盲考证据链：密封卷 → 独立作答 → 机器判卷（指纹绑定题集）。"""
+    with st.expander("🧪 盲考机判（密封卷 + 答卷机判，替代自述成绩）", expanded=False):
+        res = load_blind_result(skill_path)
+        if res:
+            s = res["score"]
+            c = st.columns(3)
+            c[0].metric("机判成绩", f"{s['passed']}/{s['total']}", f"{s['ratio']:.0%}")
+            c[1].metric("判卷时间", res["graded_at"][:10])
+            c[2].metric("卷面指纹", res["pack_sha"])
+            rows = [
+                {
+                    "题": q["id"], "类型": "反幻觉" if q["type"] == "anti" else "实答",
+                    "判定": "✅" if q["pass"] else ("⏭️ 剔除" if q.get("excluded") else "❌"),
+                    "覆盖": f"{q['coverage']:.0%}",
+                    "缺": ", ".join(q.get("missing", []))[:40],
+                }
+                for q in res["questions"]
+            ]
+            st.dataframe(rows, use_container_width=True, hide_index=True)
+        else:
+            st.info("尚无有效机判结果（未机判，或 EVAL 改过后旧成绩已自动失效）。")
+
+        col1, col2 = st.columns(2)
+        with col1:
+            if st.button("📦 生成密封卷", key=f"seal_{key_prefix}",
+                         help="只含题面，不含答案与反幻觉标记；答案键单独存放，别给考官"):
+                try:
+                    pack, keyf, key = blind_seal(skill_path)
+                    st.session_state[f"sealed_{key_prefix}"] = len(key["questions"])
+                    weak = [q["id"] for q in key["questions"] if q["weak_key"]]
+                    if weak:
+                        st.session_state[f"weak_{key_prefix}"] = weak
+                except (FileNotFoundError, ValueError) as e:
+                    st.error(f"生成失败：{e}")
+            if st.session_state.get(f"sealed_{key_prefix}"):
+                pack = skill_path / PACK_FILE
+                if pack.exists():
+                    st.success(f"密封卷就绪（{st.session_state[f'sealed_{key_prefix}']} 题）")
+                    if st.session_state.get(f"weak_{key_prefix}"):
+                        st.caption(f"⚠️ 判分键较弱：{', '.join(st.session_state[f'weak_{key_prefix}'])}")
+                    st.download_button(
+                        "📥 下载密封卷", pack.read_text(encoding="utf-8"),
+                        file_name=f"{skill_path.name}-{PACK_FILE}",
+                        key=f"dlpack_{key_prefix}",
+                    )
+        with col2:
+            st.caption("把密封卷交给独立 agent（只读该 skill 目录），答卷按 `Q1: …` 每行一题贴回。")
+            answers = st.text_area("答卷", key=f"ans_{key_prefix}", height=120,
+                                   placeholder="Q1: …\nQ2: …")
+            if st.button("🧪 机判答卷", key=f"grade_{key_prefix}", type="primary"):
+                try:
+                    r = blind_grade(skill_path, answers)
+                except (FileNotFoundError, ValueError) as e:
+                    st.error(f"判卷失败：{e}（改了题或换了判分规则后，请先重新生成密封卷）")
+                else:
+                    s = r["score"]
+                    if not r["valid"]:
+                        st.error(f"判卷无效：{s['excluded_questions']} 题判分键与技能脱节，请先修订 EVAL")
+                    else:
+                        st.success(f"机判 {s['passed']}/{s['total']}（{s['ratio']:.0%}）")
+                    st.rerun()
 
 
 def show_evidence(skill_path: Path):
@@ -102,7 +175,8 @@ def show_evidence(skill_path: Path):
 
 
 # ── 侧栏：AI 配置（数据驱动，不再 5 段 if/elif） ──────────────────────────
-api_provider = st.sidebar.selectbox("选择AI提供商", PROVIDERS, index=0)
+PROVIDER_CHOICES = [p for p in PROVIDERS if not p.startswith("---")]
+api_provider = st.sidebar.selectbox("选择AI提供商", PROVIDER_CHOICES, index=0)
 env_config, api_key, api_secret = {}, None, None
 PROVIDER_INPUT = {
     "Anthropic (Claude)": "Anthropic API Key",
@@ -116,19 +190,22 @@ PROVIDER_INPUT = {
 }
 if api_provider in PROVIDER_INPUT:
     api_key = st.sidebar.text_input(PROVIDER_INPUT[api_provider], type="password")
-    st.sidebar.selectbox("选择模型", MODEL_CONFIG[api_provider]["models"])
+    model = st.sidebar.selectbox("选择模型", MODEL_CONFIG[api_provider]["models"])
     if api_key:
         cfg = MODEL_CONFIG[api_provider]
         env_config[cfg["env_key"]] = api_key
+        env_config["SKILL_SEEKER_MODEL"] = model  # 上游统一读取该变量
         if "base_url" in cfg:
             env_config["OPENAI_BASE_URL"] = cfg["base_url"]
 elif api_provider == "百度智能云 千帆 (文心一言)":
     api_key = st.sidebar.text_input("千帆 Access Key", type="password")
     api_secret = st.sidebar.text_input("千帆 Secret Key", type="password")
+    model = st.sidebar.selectbox("选择模型", MODEL_CONFIG[api_provider]["models"])
     if api_key and api_secret:
         env_config["QIANFAN_ACCESS_KEY"] = api_key
         env_config["QIANFAN_SECRET_KEY"] = api_secret
         env_config["OPENAI_BASE_URL"] = MODEL_CONFIG[api_provider]["base_url"]
+        env_config["SKILL_SEEKER_MODEL"] = model
 else:
     st.sidebar.info("已关闭AI增强——深度蒸馏不依赖增强等级，靠契约+门禁+盲考保深度")
 
@@ -216,7 +293,8 @@ with tab_new:
                 st.markdown("#### 第三方证明（自动机器门禁 + 基准分）")
                 show_gate(skill_path, key=f"gate_new_{name}")
                 show_benchmark(skill_path)
-                st.info("下一步建议：在历史证据页查看四阶段产物，并派独立盲考官（禁读原文）按 EVAL 题集判卷。")
+                show_blind_exam(skill_path, key_prefix=f"new{idx}")
+                st.info("下一步：生成密封卷 → 交给独立 agent（只读该目录）作答 → 把答卷贴回机判。")
         st.divider()
         if history_skills:
             st.subheader("对已有 skill 补跑深度蒸馏")
@@ -257,6 +335,7 @@ with tab_history:
                     st.download_button(f"📥 {zf.stem}", f, file_name=zf.name,
                                        key=f"dlzip_{idx}_{zf.name}")
             show_evidence(skill_path)
+            show_blind_exam(skill_path, key_prefix=f"h{idx}")
             content = read_skill_content(skill_path)
             if content:
                 with st.expander("📖 SKILL.md 预览"):

@@ -84,7 +84,16 @@ Skill 名称：{skill_name}
    记录 断言/出处/核对结果（一致/偏差/找不到）
 3. 机器检查清单：frontmatter 合法、name 与目录一致、description 含触发词、
    所有被指向的文件存在、SKILL.md ≤120 行 —— 逐项打勾
-4. 判定与修复：任何一项未过，修复后重验；EVAL.md 必须能被一个独立审核者
+4. 盲考机判（自述成绩不算数）：
+   - 出卷：`python3 scripts/blind_exam.py seal <skill_dir> --export <隔离目录>`
+     密封卷只含题面（无答案、无"反幻觉"标记），隔离目录只放 SKILL.md /
+     references/rules.md / INVENTORY.md / SHRINK_LOG.md —— 原文与切分文件不进考场。
+   - 作答：交给一个**全新上下文的 agent**（禁读原文/EVAL/答案键），按 `Q1: …` 写答卷。
+   - 判卷：`python3 scripts/blind_exam.py grade <skill_dir> <answers.md>`
+     实答题比对硬证据词或中文实词覆盖，反幻觉题必须有知情拒答信号；
+     判分键自审——答案要点在技能里找不到的题会被剔除（坏题不能用来刷分）。
+     结果写 `BLIND_EXAM.json`，指纹绑定题集：改题即旧成绩失效。
+5. 判定与修复：任何一项未过，修复后重验；EVAL.md 必须能被一个独立审核者
    不看原文档也能复核你的核对过程。
 
 最终自检：如果你完成后的产物只是"更大"，没有留下任何一条原文档里没有浅显复述
